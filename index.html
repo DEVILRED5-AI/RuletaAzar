@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Ruleta</title>
+<style>
+  :root { --bg:#14111f; --card:#1f1b30; --text:#f4f1ff; --muted:#a59fc4; --accent:#ff4f8b; --accent2:#ffc83d; }
+  * { box-sizing: border-box; }
+  html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+  input { font-size: 16px; } /* evita el zoom automático de iOS al escribir */
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); min-height:100vh; }
+  header { text-align:center; padding:20px 16px 4px; }
+  h1 { margin:0; font-size:2rem; letter-spacing:.04em; text-transform:uppercase; background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  header p { margin:6px 0 0; color: var(--muted); font-size:.9rem; }
+  main { max-width:1000px; margin:0 auto; padding:16px; display:grid; gap:24px; grid-template-columns: 1fr; }
+  @media (min-width:860px){ main.editing { grid-template-columns: 1.1fr 1fr; align-items:start; } }
+  .panel.hidden { display:none; }
+  .toggle { display:block; margin:18px auto 0; padding:8px 16px; border:0; border-radius:999px; background:transparent; color:var(--muted); font-size:.85rem; cursor:pointer; opacity:.7; }
+  .toggle:hover { opacity:1; }
+  .wheel-wrap { position:relative; width:100%; max-width:480px; margin:0 auto; }
+  canvas { width:100%; height:auto; display:block; }
+  .pointer { position:absolute; top:-6px; left:50%; transform:translateX(-50%); width:0; height:0;
+    border-left:16px solid transparent; border-right:16px solid transparent; border-top:30px solid var(--accent2);
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); z-index:2; }
+  .spin { display:block; margin:16px auto 0; padding:14px 40px; font-size:1.2rem; font-weight:700; border:0; border-radius:999px;
+    background: linear-gradient(135deg, var(--accent), #ff8a3d); color:#fff; cursor:pointer; box-shadow:0 6px 18px rgba(255,79,139,.4); }
+  .spin:disabled { opacity:.6; cursor:not-allowed; }
+  #result { text-align:center; font-size:1.5rem; font-weight:700; min-height:2.2em; margin-top:14px; color: var(--accent2); }
+  .panel { background: var(--card); border-radius:16px; padding:18px; }
+  .panel h2 { margin:0 0 4px; font-size:1.15rem; }
+  .panel .hint { margin:0 0 12px; color:var(--muted); font-size:.85rem; }
+  .row { display:flex; gap:8px; margin-bottom:8px; }
+  .row input[type=text] { flex:1; min-width:0; padding:10px 12px; border-radius:10px; border:1px solid #3a3358; background:#2a2442; color:var(--text); font-size:1rem; }
+  .dot { width:14px; border-radius:6px; flex:none; }
+  button.small { border:0; border-radius:10px; padding:0 14px; background:#3a3358; color:var(--text); cursor:pointer; font-size:1rem; }
+  button.small:hover { background:#4b4272; }
+  button.del { background:#4a2335; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .actions button { padding:10px 14px; }
+  label.opt { display:flex; align-items:center; gap:8px; margin-top:12px; color:var(--muted); font-size:.9rem; }
+  .history { text-align:center; margin-top:14px; font-size:.85rem; color:var(--muted); }
+  .history b { color:var(--text); }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%) translateY(80px); background:#fff; color:#111; padding:10px 18px; border-radius:10px; transition:transform .25s; font-weight:600; }
+  #toast.show { transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎡 Ruleta</h1>
+</header>
+
+<main>
+  <section>
+    <div class="wheel-wrap">
+      <div class="pointer"></div>
+      <canvas id="wheel" width="600" height="600"></canvas>
+    </div>
+    <button class="spin" id="spinBtn">¡GIRAR!</button>
+    <div id="result"></div>
+    <div class="history" id="history"></div>
+    <button class="toggle" id="toggleBtn">⚙️ Editar opciones</button>
+  </section>
+
+  <section class="panel hidden" id="panel">
+    <h2>✏️ Opciones</h2>
+    <p class="hint">Escribe para cambiar un texto, ✕ para borrar, o agrega una nueva. Se guarda en tu navegador.</p>
+    <div id="list"></div>
+    <div class="row">
+      <input type="text" id="newItem" placeholder="Nueva opción…" maxlength="30">
+      <button class="small" id="addBtn">＋ Agregar</button>
+    </div>
+    <label class="opt"><input type="checkbox" id="removeWinner"> Quitar la opción ganadora después de girar</label>
+    <div class="actions">
+      <button class="small" id="shuffleBtn">🔀 Mezclar</button>
+      <button class="small" id="shareBtn">🔗 Copiar enlace</button>
+      <button class="small" id="resetBtn">↺ Restablecer</button>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+// ====== CONFIGURACIÓN: cambia aquí los cupos por defecto ======
+const DEFAULT_ITEMS = [
+  "06/07",
+  "777",
+  "13/07",
+  "777",
+  "7🫶🏻7"
+];
+// ===============================================================
+
+const COLORS = ["#ff4f8b","#ffc83d","#3dd6c6","#7a5cff","#ff8a3d","#4da3ff","#9be564","#e85cff"];
+const KEY = "ruleta-items-v1";
+const canvas = document.getElementById("wheel");
+const ctx = canvas.getContext("2d");
+const listEl = document.getElementById("list");
+const resultEl = document.getElementById("result");
+const spinBtn = document.getElementById("spinBtn");
+const historyEl = document.getElementById("history");
+
+let items = loadItems();
+let rot = 0;
+let spinning = false;
+let history = [];
+
+function loadItems() {
+  try {
+    if (location.hash.startsWith("#d=")) {
+      const a = JSON.parse(decodeURIComponent(location.hash.slice(3)));
+      if (Array.isArray(a) && a.length) return a.map(String);
+    }
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (Array.isArray(s) && s.length) return s;
+  } catch (e) {}
+  return [...DEFAULT_ITEMS];
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {}
+}
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function drawWheel() {
+  const W = canvas.width, c = W / 2, r = c - 8;
+  ctx.clearRect(0, 0, W, W);
+  const n = items.length;
+  if (!n) {
+    ctx.fillStyle = "#2a2442"; ctx.beginPath(); ctx.arc(c, c, r, 0, 7); ctx.fill();
+    ctx.fillStyle = "#a59fc4"; ctx.font = "28px system-ui"; ctx.textAlign = "center";
+    ctx.fillText("Agrega opciones", c, c); return;
+  }
+  const arc = (Math.PI * 2) / n;
+  for (let i = 0; i < n; i++) {
+    const a0 = rot + i * arc;
+    ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, r, a0, a0 + arc); ctx.closePath();
+    ctx.fillStyle = COLORS[i % COLORS.length]; ctx.fill();
+    ctx.strokeStyle = "#14111f"; ctx.lineWidth = 3; ctx.stroke();
+    // Texto centrado en el medio de cada porción
+    ctx.save();
+    ctx.translate(c, c); ctx.rotate(a0 + arc / 2);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    const maxW = r * 0.62;
+    let size = Math.max(20, Math.min(52, 420 / Math.max(n, 5)));
+    const font = s => `800 ${s}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+    ctx.font = font(size);
+    while (size > 12 && ctx.measureText(items[i]).width > maxW) { size -= 2; ctx.font = font(size); }
+    const tx = r * 0.62;
+    ctx.lineWidth = Math.max(4, size / 6);
+    ctx.strokeStyle = "rgba(20,17,31,.85)";
+    ctx.strokeText(items[i], tx, 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(items[i], tx, 2);
+    ctx.restore();
+  }
+  // Aro exterior
+  ctx.beginPath(); ctx.arc(c, c, r + 2, 0, 7);
+  ctx.strokeStyle = "#ffc83d"; ctx.lineWidth = 8; ctx.stroke();
+  // Centro
+  ctx.beginPath(); ctx.arc(c, c, 40, 0, 7); ctx.fillStyle = "#14111f"; ctx.fill();
+  ctx.lineWidth = 5; ctx.strokeStyle = "#ffc83d"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(c, c, 14, 0, 7); ctx.fillStyle = "#ff4f8b"; ctx.fill();
+}
+
+function renderList() {
+  listEl.innerHTML = "";
+  items.forEach((txt, i) => {
+    const row = document.createElement("div"); row.className = "row";
+    const dot = document.createElement("div"); dot.className = "dot"; dot.style.background = COLORS[i % COLORS.length];
+    const inp = document.createElement("input"); inp.type = "text"; inp.value = txt; inp.maxLength = 30;
+    inp.addEventListener("input", () => { items[i] = inp.value; save(); drawWheel(); });
+    const del = document.createElement("button"); del.className = "small del"; del.textContent = "✕"; del.title = "Borrar";
+    del.addEventListener("click", () => { items.splice(i, 1); save(); refresh(); });
+    row.append(dot, inp, del); listEl.append(row);
+  });
+}
+function refresh() { renderList(); drawWheel(); }
+
+function addItem() {
+  const inp = document.getElementById("newItem");
+  const v = inp.value.trim();
+  if (!v) return;
+  items.push(v); inp.value = ""; save(); refresh(); inp.focus();
+}
+
+// Aleatoriedad criptográfica, sin sesgo (rechazo de valores sobrantes)
+function randInt(max) {
+  const lim = Math.floor(0x100000000 / max) * max;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= lim);
+  return buf[0] % max;
+}
+function randFloat() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] / 0x100000000;
+}
+
+function spin() {
+  if (spinning) return;
+  if (items.length < 2) { toast("Agrega al menos 2 opciones"); return; }
+  spinning = true; spinBtn.disabled = true; resultEl.textContent = "";
+  const start = rot;
+  const TWO = Math.PI * 2;
+  const n = items.length, arc = TWO / n;
+  // 1) Se elige el ganador al azar, con la misma probabilidad para cada porción
+  const w = randInt(n);
+  // 2) Se calcula dónde debe quedar la ruleta para que el puntero caiga dentro de esa porción
+  const aTarget = w * arc + arc * (0.1 + 0.8 * randFloat());
+  const base = 1.5 * Math.PI - aTarget;
+  const minSpins = 6 + randInt(4);
+  const k = Math.ceil((start + minSpins * TWO - base) / TWO);
+  const total = base + k * TWO - start;
+  const dur = 5000, t0 = performance.now();
+  (function frame(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    const ease = 1 - Math.pow(1 - p, 4);
+    rot = start + total * ease;
+    drawWheel();
+    if (p < 1) return requestAnimationFrame(frame);
+    spinning = false; spinBtn.disabled = false;
+    const name = items[w];
+    resultEl.textContent = "🎉 " + name;
+    history.unshift(name);
+    historyEl.innerHTML = "<b>Últimos:</b> " + history.slice(0, 8).join(" · ");
+    if (document.getElementById("removeWinner").checked) {
+      setTimeout(() => { items.splice(w, 1); save(); refresh(); }, 1200);
+    }
+  })(t0);
+}
+
+document.getElementById("spinBtn").addEventListener("click", spin);
+document.getElementById("addBtn").addEventListener("click", addItem);
+document.getElementById("newItem").addEventListener("keydown", e => { if (e.key === "Enter") addItem(); });
+document.getElementById("shuffleBtn").addEventListener("click", () => {
+  for (let i = items.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [items[i], items[j]] = [items[j], items[i]]; }
+  save(); refresh();
+});
+document.getElementById("resetBtn").addEventListener("click", () => {
+  if (!confirm("¿Volver a las opciones originales?")) return;
+  items = [...DEFAULT_ITEMS]; save(); history.history; location.hash = ""; refresh(); resultEl.textContent = "";
+});
+document.getElementById("shareBtn").addEventListener("click", async () => {
+  const url = location.href.split("#")[0] + "#d=" + encodeURIComponent(JSON.stringify(items));
+  try { await navigator.clipboard.writeText(url); toast("Enlace copiado ✔"); }
+  catch (e) { prompt("Copia este enlace:", url); }
+});
+
+// Mostrar / ocultar el panel de edición
+document.getElementById("toggleBtn").addEventListener("click", () => {
+  const panel = document.getElementById("panel");
+  const open = panel.classList.toggle("hidden") === false;
+  document.querySelector("main").classList.toggle("editing", open);
+  document.getElementById("toggleBtn").textContent = open ? "✖️ Ocultar opciones" : "⚙️ Editar opciones";
+  if (open) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
+
+// Bloquea el zoom por pellizco y doble toque (iOS Safari)
+["gesturestart", "gesturechange", "gestureend"].forEach(ev =>
+  document.addEventListener(ev, e => e.preventDefault()));
+let lastTouch = 0;
+document.addEventListener("touchend", e => {
+  const now = Date.now();
+  if (now - lastTouch < 300) e.preventDefault();
+  lastTouch = now;
+}, { passive: false });
+
+refresh();
+</script>
+</body>
+</html>
